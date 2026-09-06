@@ -36,6 +36,15 @@ class Settings:
     # existir, actualizar acá alcanza.
     gemini_model: str = "gemini-3.6-flash"
 
+    # Modelo de respaldo: los modelos recién lanzados suelen tener
+    # semanas de saturación (errores 503) hasta que Google escala la
+    # capacidad de sus servidores, y a veces los modelos viejos se
+    # deprecan para cuentas nuevas de un día para el otro. Si el
+    # principal falla, se prueba este; si también falla, LLMService
+    # termina preguntándole a la propia API qué modelos tiene
+    # disponibles ahora (ver _buscar_modelo_alternativo).
+    gemini_model_fallback: str = "gemini-3.5-flash-lite"
+
     # Carpeta del vault de Obsidian donde se guardan las notas de clase
     # generadas por IA. No es un dato sensible (no es un token), así que
     # va directo acá; si en algún momento cambiás de carpeta, se edita

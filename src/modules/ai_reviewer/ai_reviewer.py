@@ -28,17 +28,25 @@ class AIReviewer:
             texto_limpio = context.transcript
         else:
             self._avisar(context, "[IA] Paso 1/4: Limpieza...")
-            texto_limpio = self.llm_service.generar(cargar_prompt(PROMPT_LIMPIEZA), context.transcript)
+            texto_limpio = self.llm_service.generar(
+                cargar_prompt(PROMPT_LIMPIEZA), context.transcript, on_line=context.on_transcript_line
+            )
 
         self._avisar(context, "[IA] Paso 2/4: Resumen...")
-        resumen = self.llm_service.generar(cargar_prompt(PROMPT_RESUMEN), texto_limpio)
+        resumen = self.llm_service.generar(
+            cargar_prompt(PROMPT_RESUMEN), texto_limpio, on_line=context.on_transcript_line
+        )
 
         self._avisar(context, "[IA] Paso 3/4: Análisis...")
-        analisis = self.llm_service.generar(cargar_prompt(PROMPT_ANALISIS), texto_limpio)
+        analisis = self.llm_service.generar(
+            cargar_prompt(PROMPT_ANALISIS), texto_limpio, on_line=context.on_transcript_line
+        )
 
         self._avisar(context, "[IA] Paso 4/4: Nota final de clase...")
         entrada_nota = f"## RESUMEN\n\n{resumen}\n\n## ANÁLISIS\n\n{analisis}"
-        nota_final = self.llm_service.generar(cargar_prompt(PROMPT_CLASE), entrada_nota)
+        nota_final = self.llm_service.generar(
+            cargar_prompt(PROMPT_CLASE), entrada_nota, on_line=context.on_transcript_line
+        )
 
         context.metadata["texto_limpio"] = texto_limpio
         context.metadata["resumen"] = resumen
