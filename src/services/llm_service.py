@@ -24,6 +24,11 @@ class LLMService(BaseService):
 
     def __init__(self):
         self._client = None
+        # Una vez que un modelo funciona (sea el principal o un
+        # respaldo), lo recordamos acá y los próximos generar() de esta
+        # misma instancia arrancan directo con ese, en vez de volver a
+        # probar el saturado desde cero cada vez.
+        self._modelo_preferido: str | None = None
 
     def initialize(self) -> None:
         from google import genai
@@ -46,34 +51,38 @@ class LLMService(BaseService):
         texto: str,
         modelo: str | None = None,
         on_line: Callable[[str], None] | None = None,
-        max_reintentos: int = 4,
+        max_reintentos: int = 2,
     ) -> str:
         """
         Manda prompt + texto a Gemini y devuelve la respuesta como string.
 
         Maneja dos tipos de falla de forma distinta:
         - Saturación (503/429): reintenta el MISMO modelo con espera
-          creciente (5s, 15s, 30s, 60s), porque suele resolverse solo.
+          creciente (5s, 15s), porque suele resolverse solo.
         - Modelo deprecado/no encontrado (404): no tiene sentido
           reintentar, así que pasa directo al siguiente modelo candidato.
 
-        Orden de candidatos: settings.gemini_model, después
-        settings.gemini_model_fallback, y si ambos fallan por saturación,
-        como último recurso le pregunta a la propia API qué modelos tiene
-        disponibles ahora mismo (esto evita que un nombre de modelo
-        hardcodeado quede obsoleto cuando Google reorganiza su catálogo,
-        que viene pasando cada pocas semanas).
+        Orden de candidatos: el último modelo que haya funcionado en esta
+        misma instancia (self._modelo_preferido, si hay uno), si no
+        settings.gemini_model, después settings.gemini_model_fallback, y
+        si todos fallan por saturación, como último recurso le pregunta a
+        la propia API qué modelos tiene disponibles ahora mismo.
+
+        Una vez que un modelo responde bien, se guarda como preferido —
+        así, dentro de una misma cadena (limpieza→resumen→análisis→nota),
+        no se vuelve a probar un modelo que ya sabemos que está saturado.
         """
         if self._client is None:
             self.initialize()
 
         contenido = f"{prompt}\n\n---\n\n{texto}"
 
-        candidatos = [modelo or settings.gemini_model]
+        primero = self._modelo_preferido or modelo or settings.gemini_model
+        candidatos = [primero]
         if settings.gemini_model_fallback and settings.gemini_model_fallback not in candidatos:
             candidatos.append(settings.gemini_model_fallback)
 
-        esperas = [5, 15, 30, 60]
+        esperas = [5, 15]
         ultimo_error = None
         ya_probados = set()
 
@@ -90,6 +99,7 @@ class LLMService(BaseService):
                         model=modelo_actual,
                         contents=contenido,
                     )
+                    self._modelo_preferido = modelo_actual
                     return respuesta.text or ""
 
                 except Exception as e:
@@ -120,10 +130,14 @@ class LLMService(BaseService):
                 if on_line:
                     on_line(f"[IA] {modelo_actual} {motivo}. Probando con {candidatos[idx]}...")
 
-            elif not modelo_no_disponible:
-                # Se agotaron los candidatos fijos, todos por saturación
-                # (no por estar deprecados). Último recurso: preguntarle a
-                # la API qué modelos tiene disponibles ahora mismo.
+            else:
+                # Se acabaron los candidatos que teníamos en la lista.
+                # Buscamos otro dinámicamente, excluyendo todos los que ya
+                # probamos (sea porque estaban saturados o porque, como
+                # puede pasar, la API los lista pero en realidad ya no
+                # están disponibles para esta cuenta). Si encuentra uno
+                # nuevo lo agregamos y seguimos probando; si no encuentra
+                # nada más, el bucle termina solo y se levanta el error.
                 alternativo = self._buscar_modelo_alternativo(ya_probados)
                 if alternativo:
                     if on_line:
@@ -135,11 +149,19 @@ class LLMService(BaseService):
     def _buscar_modelo_alternativo(self, ya_probados: set[str]) -> str | None:
         """
         Consulta la lista de modelos disponibles para esta API key y
-        devuelve el primero que soporte generateContent, no se haya
+        devuelve un candidato que soporte generateContent, no se haya
         probado ya, y tenga pinta de ser un modelo estable (evita
         "preview"/"exp", que suelen ser los más inestables/saturados).
+
+        Prioriza modelos de la generación actual (nombres con "-3."):
+        los modelos viejos son justamente los que Google suele deprecar
+        para cuentas nuevas (nos pasó con gemini-2.5-flash), así que
+        probarlos primero desperdicia un intento.
         """
         try:
+            candidatos_generacion_actual = []
+            candidatos_otros = []
+
             for m in self._client.models.list():
                 nombre = m.name.split("/")[-1] if "/" in m.name else m.name
 
@@ -153,7 +175,16 @@ class LLMService(BaseService):
                 if "preview" in nombre or "exp" in nombre:
                     continue
 
-                return nombre
+                if "-3." in nombre or nombre.startswith("gemini-3"):
+                    candidatos_generacion_actual.append(nombre)
+                else:
+                    candidatos_otros.append(nombre)
+
+            if candidatos_generacion_actual:
+                return candidatos_generacion_actual[0]
+            if candidatos_otros:
+                return candidatos_otros[0]
+
         except Exception:
             pass
 
