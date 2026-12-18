@@ -1,6 +1,7 @@
 """
 Servicio de transcripción vía Whisper (CLI).
 """
+import os
 from pathlib import Path
 from typing import Callable
 import json
@@ -41,6 +42,17 @@ class WhisperService:
             '--output_dir', str(destino),
         ]
 
+        # Forzamos UTF-8 en el proceso HIJO (Whisper). Sin esto, en Windows
+        # Whisper escribe su salida en la codificación local (cp1252), que
+        # no puede representar emojis ni caracteres no latinos. Cuando el
+        # audio arranca con silencio, Whisper suele "alucinar" frases con
+        # emojis (ej: "SUSCRÍBETE 🙏"); al intentar imprimir ese emoji en
+        # cp1252 lanza UnicodeEncodeError, SALTEA el archivo entero y no
+        # genera el .txt. Resultado: transcripción vacía ("no detecta nada")
+        # y el traceback en pantalla ("letras incomprensibles"). Con UTF-8
+        # Whisper imprime cualquier carácter sin romperse.
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+
         proceso = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -49,6 +61,7 @@ class WhisperService:
             encoding='utf-8',
             errors='replace',
             bufsize=1,
+            env=env,
         )
 
         lineas_salida = []
