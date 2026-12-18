@@ -196,11 +196,16 @@ class MainWindow(QMainWindow):
 
         self.spnCantidadHablantes = QSpinBox()
         self.spnCantidadHablantes.setRange(0, 20)
-        self.spnCantidadHablantes.setValue(0)
+        self.spnCantidadHablantes.setValue(1)
         self.spnCantidadHablantes.setSpecialValueText("Automático")
         self.spnCantidadHablantes.setEnabled(False)
         self.spnCantidadHablantes.setToolTip(
-            "0 = dejar que pyannote detecte automáticamente cuántos hablantes hay."
+            "Cantidad de hablantes en la grabación.\n"
+            "1 = un solo hablante (lo más común): asigna todo a un hablante\n"
+            "    al instante, sin correr pyannote (más rápido y evita que\n"
+            "    detecte voces de más por el ruido de fondo).\n"
+            "N = fuerza exactamente N hablantes.\n"
+            "Automático (0) = dejar que pyannote adivine cuántos hay."
         )
         layout.addWidget(self.spnCantidadHablantes)
 

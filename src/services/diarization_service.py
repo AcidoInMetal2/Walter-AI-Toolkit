@@ -57,16 +57,30 @@ class DiarizationService(BaseService):
         [{"start": 0.0, "end": 3.2, "speaker": "SPEAKER_00"}, ...]
         ordenada por tiempo de inicio.
         """
+        import soundfile as sf
+
+        ruta = Path(audio_file)
+
+        # Atajo para grabaciones de un solo hablante: si ya sabemos que hay
+        # uno solo, no tiene sentido cargar pyannote ni analizar el audio.
+        # Devolvemos un único turno que cubre todo, así TranscriptMerger le
+        # asigna SPEAKER_00 a toda la transcripción. Es instantáneo y evita
+        # que pyannote "invente" hablantes de más por el ruido de fondo
+        # (que es justo lo que pasaba con el modo Automático).
+        if num_speakers == 1:
+            try:
+                duracion = sf.info(str(ruta)).duration
+            except Exception:
+                duracion = 10 ** 9  # fallback: un turno suficientemente largo
+            return [{"start": 0.0, "end": round(duracion, 3), "speaker": "SPEAKER_00"}]
+
         if self._pipeline is None:
             self.initialize()
 
         import time
 
         import numpy as np
-        import soundfile as sf
         import torch
-
-        ruta = Path(audio_file)
 
         # En Windows, un antivirus (ej: Malwarebytes) puede quedarse un
         # rato "revisando" un archivo recién escrito por FFmpeg,
