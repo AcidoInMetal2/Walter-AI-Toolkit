@@ -2,12 +2,67 @@
 Servicio de transcripción vía Whisper (CLI).
 """
 import os
+import re
+import unicodedata
 from pathlib import Path
 from typing import Callable
 import json
 import subprocess
 
 from config.paths import TRANSCRIPTIONS_DIR
+
+
+# Frases que Whisper "alucina" sobre silencio o música sin voz. No vienen
+# del audio real: son residuos de los subtítulos de YouTube con los que se
+# entrenó el modelo. Las filtramos del resultado para que no ensucien la
+# transcripción. Comparación normalizada (sin may/min, sin signos, sin
+# espacios de más), así "¡Suscríbete al canal!" y "suscribete al canal"
+# caen en la misma entrada.
+FRASES_ALUCINADAS = {
+    "subtitulos por la comunidad de amara org",
+    "subtitulos realizados por la comunidad de amara org",
+    "mas informacion www alimmenta com",
+    "gracias por ver el video",
+    "gracias por ver el vídeo",
+    "suscribete al canal",
+    "no te olvides de suscribirte",
+    "dale like y suscribete",
+    "subscribe",
+    "thanks for watching",
+    "amara org",
+}
+
+
+def _normalizar(texto: str) -> str:
+    """minúsculas, sin acentos, sin signos de puntuación, espacios colapsados."""
+    t = texto.lower()
+    # Quita acentos/diacríticos: "suscríbete" -> "suscribete", así coincide
+    # con las entradas de FRASES_ALUCINADAS (que van sin acento).
+    t = "".join(
+        c for c in unicodedata.normalize("NFD", t)
+        if unicodedata.category(c) != "Mn"
+    )
+    t = re.sub(r"[^\w\s]", " ", t, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _es_basura(texto: str) -> bool:
+    """
+    True si el texto de un segmento es una alucinación típica de silencio:
+    una frase conocida, o una repetición de una sola letra/sílaba corta
+    (ej: "i i i i", "la la la") que Whisper genera al loopear.
+    """
+    norm = _normalizar(texto)
+    if not norm:
+        return True
+    if norm in FRASES_ALUCINADAS:
+        return True
+    # "i i i i ...", "a a a a ...": todas las palabras iguales y de 1-2
+    # caracteres (loop de repetición sobre silencio).
+    palabras = norm.split()
+    if len(palabras) >= 4 and len(set(palabras)) == 1 and len(palabras[0]) <= 2:
+        return True
+    return False
 
 
 class WhisperService:
@@ -40,6 +95,14 @@ class WhisperService:
             '--language', language,
             '--device', 'cuda',
             '--output_dir', str(destino),
+            # Clave contra las alucinaciones en cadena: por defecto Whisper
+            # usa el texto anterior como contexto del siguiente tramo. Si el
+            # audio arranca con silencio/música y entra en un loop (ej:
+            # "Suscríbete al canal" o "i i i i"), ese contexto lo arrastra y
+            # NUNCA sale del loop, arruinando el archivo entero aunque luego
+            # haya voz real. Con False cada ventana se decodifica
+            # independiente, así un arranque malo no contamina el resto.
+            '--condition_on_previous_text', 'False',
         ]
 
         # Forzamos UTF-8 en el proceso HIJO (Whisper). Sin esto, en Windows
@@ -81,7 +144,14 @@ class WhisperService:
             raise RuntimeError(detalle)
 
         txt = destino / (Path(audio_file).stem + '.txt')
-        return txt.read_text(encoding='utf-8') if txt.exists() else ''
+        if not txt.exists():
+            return ''
+
+        # Filtramos línea por línea las alucinaciones de silencio para que no
+        # ensucien la transcripción ni lo que después procesa la IA.
+        lineas = txt.read_text(encoding='utf-8').splitlines()
+        limpias = [ln for ln in lineas if ln.strip() and not _es_basura(ln)]
+        return '\n'.join(limpias)
 
     def leer_segmentos(self, audio_file, output_dir=None) -> list[dict]:
         """
@@ -108,4 +178,5 @@ class WhisperService:
                 "text": s["text"].strip(),
             }
             for s in data.get("segments", [])
+            if not _es_basura(s["text"])
         ]
