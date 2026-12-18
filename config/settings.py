@@ -45,6 +45,18 @@ class Settings:
     # disponibles ahora (ver _buscar_modelo_alternativo).
     gemini_model_fallback: str = "gemini-3.5-flash-lite"
 
+    # ----- Ollama (modelos locales) -----
+    # La limpieza y el resumen de la transcripción se corren en local con
+    # Ollama (más barato/privado, no gasta cuota de Gemini). El análisis y
+    # la nota final de clase siguen yendo a Gemini. Requiere tener Ollama
+    # corriendo y el modelo descargado:  ollama pull qwen3
+    ollama_base_url: str = field(
+        default_factory=lambda: os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    )
+    ollama_model: str = "qwen3"
+    ollama_temperature: float = 0.2
+    ollama_timeout: int = 600  # segundos; qwen3 en CPU puede ser lento
+
     # Carpeta del vault de Obsidian donde se guardan las notas de clase
     # generadas por IA. No es un dato sensible (no es un token), así que
     # va directo acá; si en algún momento cambiás de carpeta, se edita
